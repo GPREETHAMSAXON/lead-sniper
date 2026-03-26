@@ -1,0 +1,147 @@
+{
+  "name": "Lead Sniper - GitHub High-Value Lead Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "trigger-node",
+      "name": "Poll Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.github.com/repos/n8n-io/n8n/stargazers",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "per_page", "value": "5" },
+            { "name": "page", "value": "1" }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Accept", "value": "application/vnd.github.v3.star+json" },
+            { "name": "User-Agent", "value": "LeadSniper-n8n-Bot" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-stargazers",
+      "name": "Fetch Stargazers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/users/{{ $json.user.login }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "LeadSniper-n8n-Bot" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "enrich-profile",
+      "name": "Enrich User Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "condition-followers",
+              "leftValue": "={{ $json.followers }}",
+              "rightValue": 100,
+              "operator": { "type": "number", "operation": "gt" }
+            },
+            {
+              "id": "condition-repos",
+              "leftValue": "={{ $json.public_repos }}",
+              "rightValue": 50,
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "filter-leads",
+      "name": "Filter High-Value Leads",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "Authorization", "value": "Bearer YOUR_GROQ_API_KEY_HERE" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.3-70b-versatile\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a sales outreach assistant. Write exactly ONE sentence (max 20 words) as a sales pitch. Output ONLY the sentence.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Why should we reach out to this GitHub user?\\n\\nName: {{ $json.name || $json.login }}\\nBio: {{ $json.bio || 'No bio available' }}\\nCompany: {{ $json.company || 'Not specified' }}\\nFollowers: {{ $json.followers }}\\nPublic Repos: {{ $json.public_repos }}\"\n    }\n  ],\n  \"temperature\": 0.7,\n  \"max_tokens\": 100\n}",
+        "options": {}
+      },
+      "id": "ai-pitch",
+      "name": "Generate AI Sales Pitch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "YOUR_DISCORD_WEBHOOK_URL_HERE",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"embeds\": [\n    {\n      \"title\": \"🎯 High-Value Lead Detected!\",\n      \"color\": 5814783,\n      \"thumbnail\": {\n        \"url\": \"{{ $('Enrich User Profile').item.json.avatar_url }}\"\n      },\n      \"fields\": [\n        {\n          \"name\": \"👤 Name\",\n          \"value\": \"{{ $('Enrich User Profile').item.json.name || $('Enrich User Profile').item.json.login }}\",\n          \"inline\": true\n        },\n        {\n          \"name\": \"🏢 Company\",\n          \"value\": \"{{ $('Enrich User Profile').item.json.company || 'Not specified' }}\",\n          \"inline\": true\n        },\n        {\n          \"name\": \"📊 Stats\",\n          \"value\": \"Followers: {{ $('Enrich User Profile').item.json.followers }} | Repos: {{ $('Enrich User Profile').item.json.public_repos }}\",\n          \"inline\": false\n        },\n        {\n          \"name\": \"📝 Bio\",\n          \"value\": \"{{ $('Enrich User Profile').item.json.bio || 'No bio available' }}\",\n          \"inline\": false\n        },\n        {\n          \"name\": \"🤖 AI Sales Pitch\",\n          \"value\": \"{{ $json.choices ? $json.choices[0].message.content : 'Pitch generation failed — high follower count alone makes this a strong lead.' }}\",\n          \"inline\": false\n        },\n        {\n          \"name\": \"🔗 GitHub Profile\",\n          \"value\": \"[View Profile]({{ $('Enrich User Profile').item.json.html_url }})\",\n          \"inline\": false\n        }\n      ],\n      \"footer\": {\n        \"text\": \"Lead Sniper Bot | Powered by n8n\"\n      },\n      \"timestamp\": \"{{ new Date().toISOString() }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "discord-notify",
+      "name": "Send to Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 0]
+    }
+  ],
+  "connections": {
+    "Poll Every 5 Minutes": { "main": [[{ "node": "Fetch Stargazers", "type": "main", "index": 0 }]] },
+    "Fetch Stargazers": { "main": [[{ "node": "Enrich User Profile", "type": "main", "index": 0 }]] },
+    "Enrich User Profile": { "main": [[{ "node": "Filter High-Value Leads", "type": "main", "index": 0 }]] },
+    "Filter High-Value Leads": { "main": [[{ "node": "Generate AI Sales Pitch", "type": "main", "index": 0 }]] },
+    "Generate AI Sales Pitch": { "main": [[{ "node": "Send to Discord", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "tags": []
+}
